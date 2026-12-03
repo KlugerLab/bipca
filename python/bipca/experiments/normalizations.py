@@ -236,7 +236,7 @@ def apply_normalizations(
                         + str(n_threads)
                     )
                     subprocess.run(sanity_command.split())
-                    sanity_output = sanity_tmp_path / "log_transcription_quotients.txt"
+                    sanity_output = sanity_tmp_path / "log_transcription_quotients_vmax.txt"
                     adata.layers["Sanity"] = (
                         read_csv_pyarrow_bad_colnames(sanity_output,
                             delimiter="\t",index_col=0).reindex(adata.var_names)

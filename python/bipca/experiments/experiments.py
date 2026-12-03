@@ -550,7 +550,8 @@ def random_nonnegative_matrix(
     libsize = rng.lognormal(np.log(libsize_mean), sigma=0.1, size=(mrows,)).astype(int)
     # "modules"
     coeff = np.geomspace(0.0001, 0.05, num=rank * ncols)
-    coeff = np.random.permutation(coeff).reshape(rank, ncols)
+    #coeff = np.random.permutation(coeff).reshape(rank, ncols)
+    coeff = rng.permutation(coeff).reshape(rank, ncols)
     loadings = rng.multinomial(libsize, pvals=[1 / rank] * rank)
 
     X = loadings @ coeff

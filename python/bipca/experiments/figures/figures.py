@@ -6,7 +6,7 @@ from numbers import Number
 from pathlib import Path
 from functools import partial, singledispatch, reduce
 from typing import Dict, Union, Optional, List, Any, Callable
-
+from collections import Counter
 import seaborn as sns
 
 import numpy as np
@@ -1130,10 +1130,13 @@ class Figure_rank(Figure):
     _figure_layout = [
         ["a", "a", "b", "b", "c", "c"],
         ["d", "d", "e", "e", "f", "f"],
-        ["g", "g", "g2", "g2", "h", "h"],
-        ["g3", "g3", "g4", "g4", "h", "h"],
-        #["I", "I", "J", "J", "J2", "J2"],
-        #["I", "I", "J3", "J3", "J4", "J4"]
+        ["g", "g", "g", "g2", "g2", "g2"],
+        ["g", "g", "g", "g2", "g2", "g2"],
+        ["h", "h", "h", "h","h","h"],
+
+        # ["g", "g", "g2", "g2", "h", "h"],
+       # ["g3", "g3", "g4", "g4", "h", "h"],
+       
     ]
 
     def __init__(
@@ -1143,6 +1146,7 @@ class Figure_rank(Figure):
         figure_kwargs: dict = dict(dpi=300, figsize=(8.5, 8.5)),
         seed = 42,
         TSNE_POINT_SIZE_A=5,
+        TSNE_POINT_SIZE_G=3,
         LINE_WIDTH=0.05,
         *args,
         **kwargs,
@@ -1153,6 +1157,7 @@ class Figure_rank(Figure):
         self.nbasis_scales = 10
         self.basis_scales = np.array([2**p for p in range(self.nbasis_scales)]) # controls SNR
         self.TSNE_POINT_SIZE_A = TSNE_POINT_SIZE_A
+        self.TSNE_POINT_SIZE_G = TSNE_POINT_SIZE_G
         self.LINE_WIDTH = LINE_WIDTH
         self.sanity_installation_path = sanity_installation_path
         self.method_keys = ['log1p', 'log1p+z', 'Pearson', 'Sanity', 'ALRA','Z_biwhite']
@@ -1283,6 +1288,8 @@ class Figure_rank(Figure):
             
         return self.adata_zheng2017
 
+    
+        
     def runTSNE_zheng(self):
         self.adata_zheng2017.obsm['X_tsne'] = np.array(TSNE(random_state=self.seed,n_jobs=36).fit(self.adata_zheng2017.obsm['X_pca']))
         self.adata_zheng2017.obsm['X_tsne_50PCs'] = np.array(TSNE(random_state=self.seed,n_jobs=36).fit(self.adata_zheng2017.obsm['X_pca'][:,:50]))
@@ -1300,7 +1307,38 @@ class Figure_rank(Figure):
                         }
         return embed_df_list
 
-    
+    def loadNorman2019(self):
+        if Path(self.output_dir+"Norman2019_normalized.h5ad").exists():
+            adata = sc.read_h5ad(self.output_dir+"Norman2019_normalized.h5ad")
+        else:
+            adata = getattr(bipca_datasets,"Norman2019")(base_data_directory = self.output_dir).get_filtered_data()['full']
+
+
+        if issparse(adata.X):
+                adata.X = adata.X.toarray()
+        adata = apply_normalizations(adata,write_path=self.output_dir+"Norman2019_normalized.h5ad",
+                                         apply=["log1p+z","BiPCA"],
+                                                                normalization_kwargs={"log1p":{},
+                            "log1p+z":{},
+                            "BiPCA":dict(n_components=-1, backend="torch",seed=self.seed)},
+                                     sanity_installation_path=self.sanity_installation_path)
+        
+        adata.obsm['X_pca'] = new_svd(adata.layers['log1p+z'],adata.uns["bipca"]['rank'])
+        adata.obsm['bipca_pca'] = new_svd(adata.layers['Z_biwhite'],adata.uns["bipca"]['rank'])
+        adata.obsm['bipca_small_pcs'] = adata.obsm["bipca_pca"][:,50:]
+        self.adata_norman2019 = adata
+        return self.adata_norman2019
+
+    def runTSNE_norman(self):
+        self.adata_norman2019.obsm['X_tsne_50PCs'] = np.array(TSNE(random_state=self.seed,n_jobs=36).fit(self.adata_norman2019.obsm['X_pca'][:,:50]))
+        
+        self.adata_norman2019.obsm['bipca_tsne_lastPCs'] = np.array(TSNE(random_state=self.seed,n_jobs=36).fit(self.adata_norman2019.obsm['bipca_pca'][:,50:]))
+
+        embed_df_list = {
+                        'X_tsne_50PCs':self.adata_norman2019.obsm['X_tsne_50PCs'],
+                         'bipca_tsne_lastPCs':self.adata_norman2019.obsm['bipca_tsne_lastPCs']
+                        }
+        return embed_df_list
 
     def _tsne_plot(self,embed_df,ax,clabels,line_wd,point_s):
 
@@ -1361,6 +1399,36 @@ class Figure_rank(Figure):
         ax.get_yaxis().set_ticks([])
 
         return ax 
+
+    def _tsne_plot_norman(self,embed_df,ax,basis,line_wd,point_s,legend_loc="right margin"):
+
+        ax = sc.pl.embedding(
+            self.adata_norman2019,
+            basis=basis,
+            color="perturbation_name",
+            
+            edgecolors=None,
+            linewidth=line_wd,
+            s=point_s,
+            title=None,
+            legend_loc=legend_loc, 
+            ax=ax,
+            show=False
+        )
+
+        legend = ax.get_legend()
+        handles = legend.legend_handles   # `legendHandles` on matplotlib <3.7
+        labels = [t.get_text() for t in legend.get_texts()]
+        legend.remove()  # drop it from this axes if you're building a shared one elsewhere
+
+        ax.set_xlabel("")
+        ax.set_ylabel("")
+        set_spine_visibility(ax,status=False)
+    
+        ax.get_xaxis().set_ticks([])
+        ax.get_yaxis().set_ticks([])
+
+        return handles,labels,ax 
 
     def loadPFCdata(self,sid):
         if Path(self.output_dir+sid+".h5ad").exists():
@@ -1485,9 +1553,9 @@ class Figure_rank(Figure):
                 rank_results[2,i,j] = 50
         embed_df_list = self.runTSNE_simulation(bipca_PCs,raw_50PCs,classes_dict)
 
-        results = {"A":embed_df_list["X_tsne_rank50"],
-                  "B":embed_df_list["bipca_TSNE_rank5"],
-                  "C":np.concatenate((sil_mat,rank_results),axis=0)}
+        results = {"a":embed_df_list["X_tsne_rank50"],
+                  "b":embed_df_list["bipca_TSNE_rank5"],
+                  "c":np.concatenate((sil_mat,rank_results),axis=0)}
         return results
 
     @is_subfigure(label=["d","e","f"])
@@ -1495,11 +1563,12 @@ class Figure_rank(Figure):
         adata_cosmx = self.load_cosmx()
         embed_df_list = self.runTSNE_cosmx()
 
-        results = {"D":embed_df_list["log1p_tsne_50PCs"],
-                  "E":embed_df_list["log1p+z_tsne_50PCs"],
-                  "F":embed_df_list["bipca_tsne"],}
+        results = {"d":embed_df_list["log1p_tsne_50PCs"],
+                  "e":embed_df_list["log1p+z_tsne_50PCs"],
+                  "f":embed_df_list["bipca_tsne"],}
         return results
 
+    """
     @is_subfigure(label=["g","g2","g3","g4","h"])
     def _compute_G_H(self):
         adata = self.loadZheng2017()
@@ -1516,8 +1585,22 @@ class Figure_rank(Figure):
                   
                  }
         return results
-   
-
+    """
+    @is_subfigure(label=["g","g2","h"])
+    def _compute_G_H(self):
+        adata = self.loadNorman2019()
+        embed_df_list = self.runTSNE_norman()
+        bipca_U,bipca_S,bipca_V = new_svd(adata.layers['Z_biwhite'],
+                                  adata.uns["bipca"]['rank'],which="Full")
+        
+        results = {"g":embed_df_list['X_tsne_50PCs'],
+                   "g2":embed_df_list['bipca_tsne_lastPCs'],
+                  
+                   "h":np.concatenate((bipca_U,bipca_S.reshape(1,-1)),axis=0)
+                  
+                 }
+        return results
+    
     
     @is_subfigure(label=["a"], plots=True)
     @label_me(0.2)#(1.2)
@@ -1721,9 +1804,192 @@ class Figure_rank(Figure):
         axis2.set_title("BiPCA - estimated rank {}".format(self.adata_cosmx.uns['bipca']['rank']),loc="center")
         
         return axis  
+
+    @is_subfigure(label=["g"], plots=True)
+    @label_me(0.2)#(1.2)
+    def _plot_G(self, axis: mpl.axes.Axes,results:np.ndarray) -> mpl.axes.Axes:
+        if not hasattr(self, 'adata_norman2019'):
+            self.adata_norman2019 = self.loadNorman2019()
+        embed_df = self.results["g"]
         
+        clabels = self.adata_norman2019.obs['perturbation_name'].values
+        # insert a new axis for title
+        axis2 = axis.inset_axes([0,0,0.9,0.9])
+        
+        set_spine_visibility(axis,status=False)
+
     
-            
+        axis.get_xaxis().set_ticks([])
+        axis.get_yaxis().set_ticks([])
+
+        if "X_tsne_50PCs" not in self.adata_norman2019.obsm:
+            self.adata_norman2019.obsm['X_tsne_50PCs'] = np.array(TSNE(random_state=self.seed,n_jobs=36).fit(self.adata_norman2019.obsm['X_pca'][:,:50]))
+        
+        handles,labels,axis2 = self._tsne_plot_norman(embed_df,axis2,basis="X_tsne_50PCs",
+                                line_wd=self.LINE_WIDTH,point_s=self.TSNE_POINT_SIZE_G,legend_loc="right margin") 
+        axis2.set_aspect('equal', 'box')
+
+        axis2.set_title("log1p+z - default 50 PCs",loc="center")
+        return axis
+
+    @is_subfigure(label=["g2"], plots=True)
+    @label_me(0.2)#(1.2)
+    def _plot_G2(self, axis: mpl.axes.Axes,results:np.ndarray) -> mpl.axes.Axes:
+        if not hasattr(self, 'adata_norman2019'):
+            self.adata_norman2019 = self.loadNorman2019()
+        embed_df = self.results["g2"]
+        clabels = self.adata_norman2019.obs['perturbation_name'].values
+
+        # insert a new axis for title
+        axis2 = axis.inset_axes([0.1,0,0.9,0.9])
+        
+        set_spine_visibility(axis,status=False)
+
+    
+        axis.get_xaxis().set_ticks([])
+        axis.get_yaxis().set_ticks([])
+        if "bipca_tsne_lastPCs" not in self.adata_norman2019.obsm:
+            self.adata_norman2019.obsm['bipca_tsne_lastPCs'] = np.array(TSNE(random_state=self.seed,n_jobs=36).fit(self.adata_norman2019.obsm['bipca_pca'][:,50:]))
+       
+        handles,labels,axis2 = self._tsne_plot_norman(embed_df,axis2,basis="bipca_tsne_lastPCs",
+                                line_wd=self.LINE_WIDTH,point_s=self.TSNE_POINT_SIZE_G,legend_loc="right margin") 
+        axis2.set_aspect('equal', 'box')
+
+        axis2.set_title("BiPCA - PCs after 50",loc="center")
+
+        #handles, labels = axis2.get_legend_handles_labels()
+        
+        axis3 = axis.inset_axes([-0.25,0.5,0.2,0.2])
+        axis3.legend(handles, labels,  frameon=False,
+                    ncol=3,fontsize=4,bbox_to_anchor=[0.8, 0.2], 
+            loc='center',handletextpad=0,columnspacing=0,markerscale=0.8,title="Perturbations")
+        axis3.axis('off')
+        
+        return axis
+        
+    @is_subfigure(label=["h"], plots=True)
+    @label_me(0.1)
+    def _plot_H(self, axis: mpl.axes.Axes,results:np.ndarray) -> mpl.axes.Axes:
+        if not hasattr(self, 'adata_norman2019'):
+            self.adata_norman2019 = self.loadNorman2019()
+        
+        group2keep = ["COL2A1","FEV","OSR2","CLDN6","TMSB4X","PRTG","CNN1","DUSP9","control"]
+        bipca_U,bipca_S = self.results['h'][:-1,:],self.results['h'][-1,:].reshape(-1)
+        sub_idx = np.array([cp in group2keep for cp in self.adata_norman2019.obs['perturbation_name']])
+        adata_sub = self.adata_norman2019[sub_idx,:]
+        cell_type_col = "perturbation_name"
+        target_cells = 500
+        
+        # Sample up to 500 cell barcodes per group
+        subsampled_idx = (
+            adata_sub.obs.groupby('perturbation_name', observed=True)
+            .apply(
+                lambda x: x.sample(n=min(len(x), target_cells), random_state=self.seed),
+                include_groups=False,
+            )
+            .index.get_level_values(1).map(adata_sub.obs.index.get_loc).to_numpy()
+        )
+
+        cluster_labels = adata_sub[subsampled_idx,:].obs['perturbation_name']
+        row_orders = np.argsort(cluster_labels)
+        X_data = bipca_U[sub_idx,:][subsampled_idx,:][row_orders,:]
+
+        # 1. Map cluster labels to distinct colors
+        unique_labels = np.unique(cluster_labels)
+        palette = sns.color_palette("tab10", n_colors=len(unique_labels))
+        color_map = dict(zip(unique_labels, palette))
+        row_colors = np.array([color_map[label] for label in cluster_labels])
+        
+        # 2. Set up figure layout (increased right margin slightly for legends)
+        #fig = plt.figure(figsize=(7, 4), dpi=300)
+        #gs = fig.add_gridspec(1, 2, width_ratios=[0.02, 1], wspace=0.03)
+        #ax_colors = fig.add_subplot(gs[0])
+        #ax_heatmap = fig.add_subplot(gs[1])
+        axis2 = axis.inset_axes([0,0,1,1])
+        
+        
+        ax_colors = axis2.inset_axes([0.05,0,0.04,1],zorder=0)
+        ax_heatmap = axis2.inset_axes([0.1,0,0.5,1],zorder=0)
+        ax_heatmap_legend = axis2.inset_axes([0.63,0,0.02,1],zorder=0)
+        ax_legend = axis2.inset_axes([0.68,0.2,0.05,1],zorder=0)
+        ax_legend.patch.set_alpha(0)
+
+        
+        # 3. Draw cluster bar
+        ax_colors.imshow(row_colors[:, np.newaxis, :], aspect="auto")
+        ax_colors.set_xticks([])
+        ax_colors.set_yticks([])
+        ax_colors.set_ylabel("Perturbations", fontsize=10)
+        
+        # 4. Draw heatmap with shrank colorbar to make room
+        g = sns.heatmap(
+            X_data[:, 50:],
+            vmin=-0.01,
+            vmax=0.01,
+            center=0,
+            cmap=heatmap_cmap,
+            linewidths=0,
+            yticklabels=False,
+            ax=ax_heatmap,
+            cbar_ax=ax_heatmap_legend,
+            #cbar_kws={"shrink": 0.6, "pad": 0.03},  # Shrinks colorbar & adds padding
+        )
+        
+        # Grab the actual Colorbar object and force explicit ticks
+        cbar = ax_heatmap.collections[0].colorbar
+        ticks = np.linspace(-0.01, 0.01, 3)          # e.g. -0.01, -0.005, 0, 0.005, 0.01
+        cbar.set_ticks(ticks)
+        cbar.set_ticklabels([f"{t:.3f}" for t in ticks])
+        cbar.ax.tick_params(labelsize=6) 
+        
+        # 5. Customize X-axis ticks (starting from 51)
+        num_pcs = X_data[:, 50:].shape[1]
+        step = 10  # Label step interval
+        
+        ax_heatmap.set_xticks(np.arange(0, num_pcs, step) + 0.5)
+        ax_heatmap.set_xticklabels(np.arange(51, 51 + num_pcs, step), rotation=0)
+        
+        # Clean up axes
+        ax_heatmap.grid(False)
+        ax_heatmap.tick_params(left=False)
+        ax_heatmap.set_ylabel("")
+        ax_heatmap.set_xlabel("PC Index")
+        
+        # Add cluster legend placed clear of the heatmap colorbar
+        legend_handles = [
+            plt.Rectangle((0, 0), 1, 1, color=color_map[label])
+            for label in unique_labels
+        ]
+        ax_legend.legend(
+            legend_handles,
+            unique_labels,
+            title="Perturbations",
+            bbox_to_anchor=(1.25, 1),  # Moved further right to avoid colorbar overlap
+            loc="upper left",
+            frameon=False,  # Removes frame for cleaner look
+            fontsize=8,
+            title_fontsize=9,
+        )
+
+        set_spine_visibility(axis2,status=False)
+        axis2.get_xaxis().set_ticks([])
+        axis2.get_yaxis().set_ticks([])
+
+        set_spine_visibility(ax_heatmap,status=False)
+
+        set_spine_visibility(ax_colors,status=False)
+        set_spine_visibility(ax_heatmap_legend,status=False)
+        set_spine_visibility(ax_legend,status=False)
+        ax_legend.get_xaxis().set_ticks([])
+        ax_legend.get_yaxis().set_ticks([])
+        
+        set_spine_visibility(axis,status=False)
+        axis.get_xaxis().set_ticks([])
+        axis.get_yaxis().set_ticks([])
+        
+        return axis
+    
+    """         
     @is_subfigure(label=["g"], plots=True)
     @label_me(0.2)#(1.2)
     def _plot_G(self, axis: mpl.axes.Axes,results:np.ndarray) -> mpl.axes.Axes:
@@ -1965,7 +2231,7 @@ class Figure_rank(Figure):
         
         
         return axis
-        
+        """ 
     
  
 
