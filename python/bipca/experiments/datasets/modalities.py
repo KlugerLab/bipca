@@ -327,6 +327,8 @@ class SingleCellRNASeq(Modality):
 class DropSeq(SingleCellRNASeq, Technology):
     pass
 
+class PerturbSeq_norman(SingleCellRNASeq, Technology):
+    pass
 
 class CITEseq_rna(SingleCellRNASeq, Technology):
     """CITEseq_rna: The RNA modality of the CITE-seq technology."""

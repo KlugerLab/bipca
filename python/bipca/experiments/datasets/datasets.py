@@ -13,6 +13,7 @@ from numbers import Number
 from typing import Dict
 from pathlib import Path
 from itertools import combinations
+from collections import Counter
 
 #scipy libraries
 import numpy as np
@@ -46,7 +47,7 @@ from bipca.experiments.utils import get_rng
 
 
 
-from bipca.utils import nz_along
+from bipca.utils import nz_along,stabilize_matrix
 
 
 def get_all_datasets():
@@ -1841,7 +1842,49 @@ class TenX2021HekMixtureV3(TenXChromiumRNAV3_1):
             value.obs_names_make_unique()
         return next(iter(adata.values()))
 
+class Norman2019(PerturbSeq_norman):
+    _citation = (
+       "@article{norman2019exploring,\n"
+       "title={Exploring genetic interaction manifolds constructed from rich single-cell phenotypes},\n"
+       "author={Norman, Thomas M and Horlbeck, Max A and Replogle, Joseph M and Ge, Alex Y and Xu, Albert and Jost, Marco and Gilbert, Luke A and Weissman, Jonathan S},\n"
+       "journal={Science},\n"
+       "volume={365},\n"
+       "number={6455},\n"
+       "pages={786--793},\n"
+       "year={2019},\n"
+       "publisher={American Association for the Advancement of Science}}"
+    )
+    _raw_urls = {
+        "norman_2019.h5ad": (
+           "https://exampledata.scverse.org/pertpy/norman_2019.h5ad"
+        )
+    }
+    _unfiltered_urls = {None: None}
+    _filters = AnnDataFilters(
+        obs={"total_genes": {"min":-np.Inf}, "pct_MT_UMIs": {"min":-np.Inf}},
+        var={"total_cells": {"min":-np.Inf}},
+    )
+    def _process_raw_data(self) -> AnnData:
+        adata = sc.read_h5ad(str(list(self.raw_files_paths.values())[0]))
 
+        pert_freq = dict(Counter(adata.obs['perturbation_name']))
+        pert2keep = np.array(list(pert_freq.keys()))[np.array(list(pert_freq.values())) > 500]
+        adata = adata[np.array([pert in pert2keep for pert in adata.obs['perturbation_name']]),:]
+        rng = np.random.default_rng(42)
+        control_cells2keep = rng.choice(adata.obs_names[adata.obs['perturbation_name'] == "control"],1000,replace=False)
+        other_cells = adata.obs_names[adata.obs['perturbation_name'] != "control"]
+        adata = adata[np.hstack((control_cells2keep,other_cells)),:]
+
+        adata.X = adata.layers['counts'].copy()
+        X_sub,index = stabilize_matrix(adata.layers['counts'],threshold=100) #100
+        adata = sc.AnnData(X=X_sub,obs=adata.obs.iloc[index[0],:],var = adata.var.iloc[index[1],:])
+        
+        return adata 
+
+
+
+
+        
 # TODO: add citations
 # TODO: to be replaced by a permenant online path
 class SCORCH_INS(TenXChromiumRNAV3):
