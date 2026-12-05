@@ -808,3 +808,63 @@ def compute_affinity_matrix(D, kernel_type, sigma=None, k=None):
 def Lapalcian_score(X,L):
     score_vec_X = np.diagonal(X.T@L@X).reshape(-1)
     return score_vec_X
+
+
+def knn_loo_indices(X, k=15, metric="euclidean", chunk=2000):
+    """Indices of the k nearest neighbours of every row of X, excluding the row itself.
+
+    Uses batched dense matrix products (numpy only) instead of scikit-learn's
+    neighbour search, which segfaulted after torch was used in the same process.
+    """
+    X = np.ascontiguousarray(np.asarray(X), dtype=np.float32)
+    if metric == "cosine":
+        X = X / np.maximum(np.linalg.norm(X, axis=1, keepdims=True), 1e-12)
+    elif metric != "euclidean":
+        raise ValueError(f"metric must be 'euclidean' or 'cosine', got {metric!r}")
+    sq = np.einsum("ij,ij->i", X, X)
+    n = X.shape[0]
+    out = np.empty((n, k), dtype=np.int64)
+    for s0 in range(0, n, chunk):
+        s1 = min(n, s0 + chunk)
+        G = X[s0:s1] @ X.T
+        D = -G if metric == "cosine" else sq[s0:s1, None] + sq[None, :] - 2.0 * G
+        D[np.arange(s1 - s0), np.arange(s0, s1)] = np.inf  # exclude self
+        part = np.argpartition(D, k, axis=1)[:, :k]
+        order = np.argsort(np.take_along_axis(D, part, axis=1), axis=1)
+        out[s0:s1] = np.take_along_axis(part, order, axis=1)
+    return out
+
+
+def loo_knn_balanced_accuracy(X, labels, k=15, metric="euclidean", chunk=2000):
+    """Leave-one-out kNN balanced accuracy of `labels` in embedding X.
+
+    Majority vote among the k nearest neighbours (excluding the cell itself);
+    ties go to the label of the nearest tied neighbour.
+    """
+    codes, uniq = pd.factorize(np.asarray(labels))
+    neigh = codes[knn_loo_indices(X, k=k, metric=metric, chunk=chunk)]
+    n = neigh.shape[0]
+    votes = np.zeros((n, len(uniq)), dtype=np.float32)
+    w = (1.0 + 1e-4 * np.arange(k, 0, -1)).astype(np.float32)
+    np.add.at(votes, (np.repeat(np.arange(n), k), neigh.ravel()), np.tile(w, n))
+    return balanced_accuracy_score(codes, votes.argmax(axis=1))
+
+
+def component_block_knn_accuracy(embeddings, labels, blocks=None, k=15,
+                                 metrics=("euclidean",), chunk=2000):
+    """LOO kNN balanced accuracy for blocks of components of each embedding
+    (Norman2019, SI Section H: components 1-50, 51-r, 1-r of log1p+z and BiPCA)."""
+    labels = np.asarray(labels)
+    if blocks is None:
+        r = min(np.asarray(E).shape[1] for E in embeddings.values())
+        blocks = {"1-50": slice(0, 50), f"51-{r}": slice(50, r), f"1-{r}": slice(0, r)}
+    chance = 1.0 / len(pd.unique(labels))
+    rows = []
+    for method, E in embeddings.items():
+        E = np.asarray(E)
+        for block, sl in blocks.items():
+            for metric in metrics:
+                acc = loo_knn_balanced_accuracy(E[:, sl], labels, k=k, metric=metric, chunk=chunk)
+                rows.append(dict(method=method, components=block, metric=metric, k=k,
+                                 balanced_accuracy=acc, chance=chance))
+    return pd.DataFrame(rows)
