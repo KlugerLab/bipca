@@ -1,1 +1,1 @@
-from .figures import *
+from .figures_reorg import *
