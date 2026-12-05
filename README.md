@@ -59,7 +59,7 @@ See for detailed [descriptions](https://github.com/KlugerLab/bipca-experiment) r
 Codes for the generating the figures used in the manuscript are documented as individual functions in [figures_reorg.py](python/bipca/experiments/figures/figures_reorg.py). For example, run the following to reproduce the marker gene figure:
 
 ```
-from bipca.experiments.figures_reorg import Figure_marker_genes
+from bipca.experiments.figures import Figure_marker_genes
 fig_obj = Figure_marker_genes(base_plot_directory="./result/",output_dir="./data/",formatstr="png")
 fig_obj.plot_figure(save=True)
 ```
